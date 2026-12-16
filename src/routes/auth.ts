@@ -2,39 +2,61 @@ import { FastifyInstance } from 'fastify';
 import { prisma } from '../db/client';
 import crypto from 'crypto';
 
-const OTP_EXPIRY_MINUTES = 5;
+const OTP_EXPIRY_MINUTES = 10;
+const IS_DEV = !process.env.TERMII_API_KEY;
 
-function generateOTP(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
-
-function hashOTP(otp: string, phone: string): string {
-  return crypto.createHmac('sha256', process.env.SUPABASE_SERVICE_ROLE_KEY || 'landfinder_secret')
-    .update(`${otp}:${phone}`)
-    .digest('hex')
-    .substring(0, 16);
-}
-
-async function sendOTPviaSMS(phone: string, otp: string): Promise<boolean> {
-  const apiKey = process.env.TERMII_API_KEY;
-  if (!apiKey) {
-    console.log(`\n📱 [DEV OTP] Phone: ${phone} | Code: ${otp}\n`);
-    return true;
+// Returns pinId (Termii) in prod, or a fake pinId in dev
+async function sendOTP(phone: string): Promise<{ pinId: string; devOtp?: string } | null> {
+  if (IS_DEV) {
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const pinId = `dev_${crypto.randomBytes(8).toString('hex')}`;
+    console.log(`\n📱 [DEV OTP] Phone: ${phone} | Code: ${otp} | PinId: ${pinId}\n`);
+    // Store otp in pinId for dev verification
+    return { pinId: `${pinId}:${otp}`, devOtp: otp };
   }
+
   try {
-    const response = await fetch('https://v3.api.termii.com/api/sms/send', {
+    const res = await fetch(`${process.env.TERMII_BASE_URL}/api/sms/otp/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        api_key: process.env.TERMII_API_KEY,
+        message_type: 'NUMERIC',
         to: phone,
-        from: process.env.TERMII_SENDER_ID || 'Landfinder',
-        sms: `Your Landfinder OTP is: ${otp}. Valid for ${OTP_EXPIRY_MINUTES} minutes. Do not share this code.`,
-        type: 'plain',
+        from: process.env.TERMII_SENDER_ID || 'LandFinder',
         channel: 'dnd',
-        api_key: apiKey
+        pin_attempts: 3,
+        pin_time_to_live: OTP_EXPIRY_MINUTES,
+        pin_length: 6,
+        pin_placeholder: '< 1234 >',
+        message_text: 'Your LandFinder verification code is < 1234 >. Valid for 10 minutes. Do not share.',
+        pin_type: 'NUMERIC'
       })
     });
-    return response.ok;
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    return data.pinId ? { pinId: data.pinId } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyOTPwithTermii(pinId: string, otp: string): Promise<boolean> {
+  if (IS_DEV) {
+    // dev pinId format: `dev_<hex>:<otp>`
+    const stored = pinId.split(':')[1];
+    return stored === otp;
+  }
+
+  try {
+    const res = await fetch(`${process.env.TERMII_BASE_URL}/api/sms/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: process.env.TERMII_API_KEY, pin_id: pinId, pin: otp })
+    });
+    if (!res.ok) return false;
+    const data: any = await res.json();
+    return data.verified === true || data.msisdn !== undefined;
   } catch {
     return false;
   }
@@ -42,22 +64,22 @@ async function sendOTPviaSMS(phone: string, otp: string): Promise<boolean> {
 
 export async function authRoutes(server: FastifyInstance) {
 
-  // POST /auth/send-otp
-  server.post<{ Body: { phone: string } }>('/send-otp', async (request, reply) => {
+  // POST /auth/send-otp — rate limited: 3 requests per phone per 15 minutes
+  server.post<{ Body: { phone: string } }>('/send-otp', {
+    config: { rateLimit: { max: 3, timeWindow: '15 minutes', keyGenerator: (req: any) => req.body?.phone || req.ip } }
+  }, async (request, reply) => {
     const { phone } = request.body;
     if (!phone) return reply.status(400).send({ error: 'Phone number required' });
 
-    const otp = generateOTP();
-    const hash = hashOTP(otp, phone);
-    const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
+    const result = await sendOTP(phone);
+    if (!result) return reply.status(500).send({ error: 'Failed to send OTP' });
+
     const sessionId = `otp_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
 
     await prisma.otp_sessions.create({
-      data: { id: sessionId, phone_number: phone, otp_hash: hash, expires_at: expiresAt, attempts: 0, is_verified: false }
+      data: { id: sessionId, phone_number: phone, otp_hash: result.pinId, expires_at: expiresAt, attempts: 0, is_verified: false }
     });
-
-    const sent = await sendOTPviaSMS(phone, otp);
-    if (!sent) return reply.status(500).send({ error: 'Failed to send OTP' });
 
     return { success: true, sessionId };
   });
@@ -71,14 +93,12 @@ export async function authRoutes(server: FastifyInstance) {
     if (!session) return reply.status(400).send({ error: 'Invalid session' });
     if (session.is_verified) return reply.status(400).send({ error: 'OTP already used' });
     if (new Date() > session.expires_at) return reply.status(400).send({ error: 'OTP expired' });
-    if ((session.attempts ?? 0) >= 5) return reply.status(400).send({ error: 'Too many attempts' });
+    if ((session.attempts ?? 0) >= 3) return reply.status(400).send({ error: 'Too many attempts' });
 
     await prisma.otp_sessions.update({ where: { id: sessionId }, data: { attempts: { increment: 1 } } });
 
-    const expectedHash = hashOTP(otp, session.phone_number);
-    if (expectedHash !== session.otp_hash) {
-      return reply.status(400).send({ error: 'Invalid OTP' });
-    }
+    const verified = await verifyOTPwithTermii(session.otp_hash, otp);
+    if (!verified) return reply.status(400).send({ error: 'Invalid OTP' });
 
     await prisma.otp_sessions.update({ where: { id: sessionId }, data: { is_verified: true } });
 
