@@ -19,7 +19,7 @@ const OTP_CONFIG = {
 // TERMII Configuration (mock for now)
 const TERMII_CONFIG = {
   apiKey: 'mock_termii_api_key',
-  senderId: 'VerifyHome',
+  senderId: 'Landfinder',
   baseUrl: 'https://api.ng.termii.com/api',
 };
 
@@ -77,7 +77,7 @@ export class OTPService {
     //   body: JSON.stringify({
     //     to: phoneNumber,
     //     from: TERMII_CONFIG.senderId,
-    //     sms: `Your VerifyHome OTP is: ${otp}. Valid for ${OTP_CONFIG.expiryMinutes} minutes.`,
+    //     sms: `Your Landfinder OTP is: ${otp}. Valid for ${OTP_CONFIG.expiryMinutes} minutes.`,
     //     type: 'plain',
     //     api_key: TERMII_CONFIG.apiKey,
     //   }),

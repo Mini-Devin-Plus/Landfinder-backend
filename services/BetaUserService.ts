@@ -34,7 +34,7 @@ export class BetaUserService {
       {
         id: 'beta_001',
         userId: 'user_test_admin',
-        email: 'admin@verifyhome.com',
+        email: 'admin@landfinder.com',
         phone: '+234801***5678',
         role: 'SUPER_ADMIN',
         invitedAt: new Date(),

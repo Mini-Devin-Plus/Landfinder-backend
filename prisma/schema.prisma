@@ -1,0 +1,112 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model deals {
+  id                           String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  property_id                  String?     @db.Uuid
+  buyer_id                     String?     @db.Uuid
+  seller_id                    String?     @db.Uuid
+  deal_type                    String      @db.VarChar(20)
+  status                       String?     @default("INITIATED") @db.VarChar(30)
+  amount                       Decimal     @db.Decimal(15, 2)
+  created_at                   DateTime?   @default(now()) @db.Timestamp(6)
+  updated_at                   DateTime?   @default(now()) @db.Timestamp(6)
+  users_deals_buyer_idTousers  users?      @relation("deals_buyer_idTousers", fields: [buyer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  properties                   properties? @relation(fields: [property_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_deals_seller_idTousers users?      @relation("deals_seller_idTousers", fields: [seller_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([buyer_id], map: "idx_deals_buyer_id")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model otp_sessions {
+  id           String    @id @db.VarChar(100)
+  phone_number String    @db.VarChar(20)
+  otp_hash     String    @db.VarChar(100)
+  expires_at   DateTime  @db.Timestamp(6)
+  attempts     Int?      @default(0)
+  is_verified  Boolean?  @default(false)
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+
+  @@index([phone_number], map: "idx_otp_sessions_phone")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model properties {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title           String    @db.VarChar(255)
+  type            String    @db.VarChar(10)
+  price           Decimal   @db.Decimal(15, 2)
+  location        String    @db.VarChar(255)
+  size            String?   @db.VarChar(50)
+  bedrooms        Int?      @default(0)
+  bathrooms       Int?      @default(0)
+  verified_status String?   @default("Pending") @db.VarChar(10)
+  agent_id        String?   @db.Uuid
+  description     String?
+  images          String[]
+  created_at      DateTime? @default(now()) @db.Timestamp(6)
+  updated_at      DateTime? @default(now()) @db.Timestamp(6)
+  deals           deals[]
+  users           users?    @relation(fields: [agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([agent_id], map: "idx_properties_agent_id")
+  @@index([type], map: "idx_properties_type")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model reviews {
+  id                               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  agent_id                         String?   @db.Uuid
+  reviewer_id                      String?   @db.Uuid
+  rating                           Int
+  comment                          String?
+  created_at                       DateTime? @default(now()) @db.Timestamp(6)
+  users_reviews_agent_idTousers    users?    @relation("reviews_agent_idTousers", fields: [agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_reviews_reviewer_idTousers users?    @relation("reviews_reviewer_idTousers", fields: [reviewer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model user_sessions {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  session_token String    @unique @db.VarChar(100)
+  user_id       String?   @db.Uuid
+  is_active     Boolean?  @default(true)
+  expires_at    DateTime  @db.Timestamp(6)
+  created_at    DateTime? @default(now()) @db.Timestamp(6)
+  users         users?    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([session_token], map: "idx_user_sessions_token")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model users {
+  id                                 String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                               String          @db.VarChar(255)
+  email                              String?         @unique @db.VarChar(255)
+  phone                              String          @unique @db.VarChar(20)
+  role                               String          @db.VarChar(20)
+  phone_verified                     Boolean?        @default(false)
+  verification_status                String?         @default("Pending") @db.VarChar(10)
+  is_suspended                       Boolean?        @default(false)
+  created_at                         DateTime?       @default(now()) @db.Timestamp(6)
+  updated_at                         DateTime?       @default(now()) @db.Timestamp(6)
+  deals_deals_buyer_idTousers        deals[]         @relation("deals_buyer_idTousers")
+  deals_deals_seller_idTousers       deals[]         @relation("deals_seller_idTousers")
+  properties                         properties[]
+  reviews_reviews_agent_idTousers    reviews[]       @relation("reviews_agent_idTousers")
+  reviews_reviews_reviewer_idTousers reviews[]       @relation("reviews_reviewer_idTousers")
+  user_sessions                      user_sessions[]
+}

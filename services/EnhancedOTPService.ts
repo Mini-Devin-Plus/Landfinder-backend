@@ -276,7 +276,7 @@ export class EnhancedOTPService {
 
   private static async hashOTP(otp: string): Promise<string> {
     // Simple hash for React Native compatibility
-    return btoa(otp + 'verifyhome_salt');
+    return btoa(otp + 'landfinder_salt');
   }
 
   private static async verifyHashedOTP(otp: string, hash: string): Promise<boolean> {
