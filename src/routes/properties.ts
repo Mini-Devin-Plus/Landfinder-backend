@@ -8,7 +8,7 @@ export async function propertyRoutes(server: FastifyInstance) {
   server.get('/', async () => {
     return prisma.properties.findMany({
       orderBy: { created_at: 'desc' },
-      include: { users: { select: { id: true, name: true, role: true, verification_status: true } } }
+      include: { users: { select: { id: true, name: true, role: true, verification_status: true, verification_tier: true } } }
     });
   });
 
@@ -16,10 +16,12 @@ export async function propertyRoutes(server: FastifyInstance) {
   server.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
     const property = await prisma.properties.findUnique({
       where: { id: request.params.id },
-      include: { users: { select: { id: true, name: true, role: true, verification_status: true } } }
+      include: { users: { select: { id: true, name: true, role: true, verification_status: true, verification_tier: true } } }
     });
     if (!property) return reply.status(404).send({ error: 'Property not found' });
-    return property;
+    // Strip internal CoreID ref before returning
+    const { coreid_property_ref: _, ...safeProperty } = property;
+    return safeProperty;
   });
 
   interface CreatePropertyBody { title: string; price: string; type: string; location: string; size?: string; bedrooms?: string; bathrooms?: string; description?: string; }

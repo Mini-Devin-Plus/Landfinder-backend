@@ -7,7 +7,7 @@ export async function userRoutes(server: FastifyInstance) {
   // GET /users/me
   server.get('/me', { preHandler: requireAuth }, async (request) => {
     const user = (request as any).user;
-    return { id: user.id, name: user.name, phone: user.phone, email: user.email, role: user.role, verificationStatus: user.verification_status };
+    return { id: user.id, name: user.name, phone: user.phone, email: user.email, role: user.role, verificationStatus: user.verification_status, verificationTier: user.verification_tier || 'None' };
   });
 
   interface UpdateUserBody { name?: string; email?: string; }

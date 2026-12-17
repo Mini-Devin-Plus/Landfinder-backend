@@ -6,9 +6,20 @@ import rateLimit from '@fastify/rate-limit';
 import { authRoutes } from './routes/auth';
 import { propertyRoutes } from './routes/properties';
 import { userRoutes } from './routes/users';
+import { kycRoutes } from './routes/kyc';
 import { prisma } from './db/client';
 
 const server = Fastify({ logger: true });
+
+// Raw body for webhook HMAC verification
+server.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
+  try {
+    (req as any).rawBody = body;
+    done(null, JSON.parse(body as string));
+  } catch (err: any) {
+    done(err, undefined);
+  }
+});
 
 // Security
 server.register(helmet);
@@ -25,6 +36,7 @@ server.register(rateLimit, { max: 100, timeWindow: '1 minute' });
 server.register(authRoutes, { prefix: '/auth' });
 server.register(propertyRoutes, { prefix: '/properties' });
 server.register(userRoutes, { prefix: '/users' });
+server.register(kycRoutes, { prefix: '/kyc' });
 
 // Health check
 server.get('/health', async () => ({

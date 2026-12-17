@@ -43,22 +43,27 @@ model otp_sessions {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model properties {
-  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  title           String    @db.VarChar(255)
-  type            String    @db.VarChar(10)
-  price           Decimal   @db.Decimal(15, 2)
-  location        String    @db.VarChar(255)
-  size            String?   @db.VarChar(50)
-  bedrooms        Int?      @default(0)
-  bathrooms       Int?      @default(0)
-  verified_status String?   @default("Pending") @db.VarChar(10)
-  agent_id        String?   @db.Uuid
-  description     String?
-  images          String[]
-  created_at      DateTime? @default(now()) @db.Timestamp(6)
-  updated_at      DateTime? @default(now()) @db.Timestamp(6)
-  deals           deals[]
-  users           users?    @relation(fields: [agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  id                     String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title                  String         @db.VarChar(255)
+  type                   String         @db.VarChar(10)
+  price                  Decimal        @db.Decimal(15, 2)
+  location               String         @db.VarChar(255)
+  size                   String?        @db.VarChar(50)
+  bedrooms               Int?           @default(0)
+  bathrooms              Int?           @default(0)
+  verified_status        String?        @default("Pending") @db.VarChar(20)
+  agent_id               String?        @db.Uuid
+  description            String?
+  images                 String[]
+  property_verified_at   DateTime?      @db.Timestamp(6)
+  property_verified_by   String?        @db.VarChar(10)
+  property_verified_type String?        @db.VarChar(10)
+  coreid_property_ref    String?        @db.VarChar(100)
+  created_at             DateTime?      @default(now()) @db.Timestamp(6)
+  updated_at             DateTime?      @default(now()) @db.Timestamp(6)
+  deals                  deals[]
+  kyc_sessions           kyc_sessions[]
+  users                  users?         @relation(fields: [agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([agent_id], map: "idx_properties_agent_id")
   @@index([type], map: "idx_properties_type")
@@ -75,6 +80,27 @@ model reviews {
   created_at                       DateTime? @default(now()) @db.Timestamp(6)
   users_reviews_agent_idTousers    users?    @relation("reviews_agent_idTousers", fields: [agent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   users_reviews_reviewer_idTousers users?    @relation("reviews_reviewer_idTousers", fields: [reviewer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model kyc_sessions {
+  id                  String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id             String      @db.Uuid
+  verification_type   String      @db.VarChar(30)
+  coreid_ref          String?     @db.VarChar(100)
+  property_id         String?     @db.Uuid
+  payment_ref         String?     @db.VarChar(100)
+  amount_paid         Decimal?    @db.Decimal(10, 2)
+  status              String      @default("PENDING") @db.VarChar(30)
+  inspection_notes    String?
+  created_at          DateTime?   @default(now()) @db.Timestamp(6)
+  completed_at        DateTime?   @db.Timestamp(6)
+  properties          properties? @relation(fields: [property_id], references: [id], onDelete: Cascade)
+  users               users       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id], map: "idx_kyc_sessions_user")
+  @@index([coreid_ref], map: "idx_kyc_sessions_ref")
+  @@index([property_id], map: "idx_kyc_sessions_property")
+  @@index([status], map: "idx_kyc_sessions_status")
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
@@ -100,11 +126,15 @@ model users {
   role                               String          @db.VarChar(20)
   phone_verified                     Boolean?        @default(false)
   verification_status                String?         @default("Pending") @db.VarChar(10)
+  verification_tier                  String?         @default("None") @db.VarChar(10)
+  kyc_consent_at                     DateTime?       @db.Timestamp(6)
+  verified_at                        DateTime?       @db.Timestamp(6)
   is_suspended                       Boolean?        @default(false)
   created_at                         DateTime?       @default(now()) @db.Timestamp(6)
   updated_at                         DateTime?       @default(now()) @db.Timestamp(6)
   deals_deals_buyer_idTousers        deals[]         @relation("deals_buyer_idTousers")
   deals_deals_seller_idTousers       deals[]         @relation("deals_seller_idTousers")
+  kyc_sessions                       kyc_sessions[]
   properties                         properties[]
   reviews_reviews_agent_idTousers    reviews[]       @relation("reviews_agent_idTousers")
   reviews_reviews_reviewer_idTousers reviews[]       @relation("reviews_reviewer_idTousers")
