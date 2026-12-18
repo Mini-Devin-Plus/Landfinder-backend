@@ -269,6 +269,80 @@ export async function kycRoutes(server: FastifyInstance) {
   // GET /kyc/webhook — CoreID validation ping
   server.get('/webhook', async () => ({ status: 'ok' }));
 
+  // GET /kyc/inspections — admin: list all inspection jobs (ADMIN key required)
+  server.get('/inspections', async (request, reply) => {
+    const adminKey = request.headers['x-admin-key'];
+    if (adminKey !== (process.env.ADMIN_KEY || 'landfinder-admin')) {
+      return reply.status(401).send({ error: 'Unauthorized' });
+    }
+    const sessions = await prisma.kyc_sessions.findMany({
+      where: { verification_type: { in: ['PROPERTY_AGENT_FULL', 'PROPERTY_BUYER_FULL'] } },
+      orderBy: { created_at: 'desc' },
+      include: {
+        users: { select: { name: true, phone: true } },
+        properties: { select: { title: true, location: true } }
+      }
+    });
+    const jobs = sessions.map(s => ({
+      id: s.id,
+      user_id: s.user_id,
+      property_id: s.property_id,
+      verification_type: s.verification_type,
+      amount_paid: s.amount_paid?.toString() || '0',
+      status: s.status,
+      inspection_notes: s.inspection_notes,
+      created_at: s.created_at,
+      completed_at: s.completed_at,
+      requester_name: s.users?.name,
+      requester_phone: s.users?.phone,
+      property_title: s.properties?.title,
+      property_address: s.properties?.location
+    }));
+    return { jobs };
+  });
+
+  // POST /kyc/inspections/:id/complete — admin: mark physical inspection done
+  interface CompleteInspectionBody { notes: string; adminName: string; }
+  server.post<{ Params: { id: string }; Body: CompleteInspectionBody }>(
+    '/inspections/:id/complete',
+    async (request, reply) => {
+      const adminKey = request.headers['x-admin-key'];
+      if (adminKey !== (process.env.ADMIN_KEY || 'landfinder-admin')) {
+        return reply.status(401).send({ error: 'Unauthorized' });
+      }
+      const { notes, adminName } = request.body;
+      if (!notes?.trim()) return reply.status(400).send({ error: 'Inspection notes are required' });
+
+      const session = await prisma.kyc_sessions.findUnique({ where: { id: request.params.id } });
+      if (!session) return reply.status(404).send({ error: 'Session not found' });
+      if (session.status !== 'INSPECTION_SCHEDULED') {
+        return reply.status(400).send({ error: 'Session is not in INSPECTION_SCHEDULED status' });
+      }
+
+      await prisma.kyc_sessions.update({
+        where: { id: session.id },
+        data: { status: 'COMPLETED', inspection_notes: `[${adminName}] ${notes}`, completed_at: new Date() }
+      });
+
+      // Now set the full verified badge on the property
+      if (session.property_id) {
+        const verifierType = session.verification_type.includes('AGENT') ? 'agent' : 'buyer';
+        await prisma.properties.update({
+          where: { id: session.property_id },
+          data: {
+            verified_status: 'Verified',
+            property_verified_at: new Date(),
+            property_verified_by: verifierType,
+            property_verified_type: 'full',
+            updated_at: new Date()
+          }
+        });
+      }
+
+      return { success: true, message: 'Inspection marked complete. Property badge updated.' };
+    }
+  );
+
   // POST /kyc/webhook — CoreID webhook handler (no auth, HMAC verified)
   server.post(
     '/webhook',
