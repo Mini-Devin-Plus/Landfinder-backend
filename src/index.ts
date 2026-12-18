@@ -7,6 +7,7 @@ import { authRoutes } from './routes/auth';
 import { propertyRoutes } from './routes/properties';
 import { userRoutes } from './routes/users';
 import { kycRoutes } from './routes/kyc';
+import { dealRoutes } from './routes/deals';
 import { prisma } from './db/client';
 
 const server = Fastify({ logger: true });
@@ -37,6 +38,7 @@ server.register(authRoutes, { prefix: '/auth' });
 server.register(propertyRoutes, { prefix: '/properties' });
 server.register(userRoutes, { prefix: '/users' });
 server.register(kycRoutes, { prefix: '/kyc' });
+server.register(dealRoutes, { prefix: '/deals' });
 
 // Health check
 server.get('/health', async () => ({
