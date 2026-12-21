@@ -13,6 +13,43 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
 
 export async function dealRoutes(server: FastifyInstance) {
 
+  // POST /deals/initiate-payment — create Flutterwave payment link for deal funding
+  interface InitiatePaymentBody { dealId: string; amount: number; }
+  server.post<{ Body: InitiatePaymentBody }>(
+    '/initiate-payment',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const user = (request as any).user;
+      const { dealId, amount } = request.body;
+
+      const deal = await prisma.deals.findUnique({ where: { id: dealId } });
+      if (!deal) return reply.status(404).send({ error: 'Deal not found' });
+      if (deal.buyer_id !== user.id) return reply.status(403).send({ error: 'Only the buyer can fund this deal' });
+
+      const fwRes = await fetch('https://api.flutterwave.com/v3/payments', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tx_ref: `deal_${dealId}_${Date.now()}`,
+          amount,
+          currency: 'NGN',
+          redirect_url: `${process.env.APP_URL || 'https://landfinder-web.pages.dev'}/payment-callback`,
+          customer: { email: user.email || `${user.phone}@landfinder.ng`, phone_number: user.phone, name: user.name },
+          meta: { dealId },
+          customizations: { title: 'Landfinder Deal Funding', description: `Fund Protection for ${deal.deal_type} deal` }
+        })
+      });
+
+      if (!fwRes.ok) return reply.status(502).send({ error: 'Payment initialization failed' });
+      const fwData = await fwRes.json() as any;
+
+      // Move deal to PENDING_PAYMENT
+      await prisma.deals.update({ where: { id: dealId }, data: { status: 'PENDING_PAYMENT', updated_at: new Date() } });
+
+      return { paymentLink: fwData.data.link, txRef: fwData.data.tx_ref };
+    }
+  );
+
   // GET /deals — get all deals for the current user
   server.get('/', { preHandler: requireAuth }, async (request) => {
     const user = (request as any).user;
