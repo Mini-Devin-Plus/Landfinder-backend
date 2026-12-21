@@ -155,31 +155,41 @@ export async function kycRoutes(server: FastifyInstance) {
         }
       });
 
-      // Initialize Paystack payment
-      const paystackRes = await fetch('https://api.paystack.co/transaction/initialize', {
+      // Initialize Flutterwave payment
+      const fwRes = await fetch('https://api.flutterwave.com/v3/payments', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
+          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          email: user.email || `${user.phone}@landfinder.ng`,
-          amount: amount * 100, // Paystack uses kobo
-          reference: session.id,
-          metadata: { sessionId: session.id, propertyId, verifierType, verificationLevel }
+          tx_ref: session.id,
+          amount,
+          currency: 'NGN',
+          redirect_url: `${process.env.APP_URL || 'https://landfinder-web.pages.dev'}/payment-callback`,
+          customer: {
+            email: user.email || `${user.phone}@landfinder.ng`,
+            phone_number: user.phone,
+            name: user.name || 'Landfinder User'
+          },
+          meta: { sessionId: session.id, propertyId, verifierType, verificationLevel },
+          customizations: {
+            title: 'Landfinder Property Verification',
+            description: `${verificationLevel === 'full' ? 'Full' : 'Digital'} verification for property`
+          }
         })
       });
 
-      if (!paystackRes.ok) {
+      if (!fwRes.ok) {
         return reply.status(502).send({ error: 'Payment initialization failed' });
       }
 
-      const paystackData = await paystackRes.json() as any;
+      const fwData = await fwRes.json() as any;
       return {
         sessionId: session.id,
         amount,
-        paystackAuthUrl: paystackData.data.authorization_url,
-        paystackRef: paystackData.data.reference
+        paymentLink: fwData.data.link,
+        txRef: session.id
       };
     }
   );
@@ -201,13 +211,13 @@ export async function kycRoutes(server: FastifyInstance) {
         return reply.status(400).send({ error: 'Payment already processed' });
       }
 
-      // Verify payment with Paystack
-      const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${paystackRef}`, {
-        headers: { Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}` }
+      // Verify payment with Flutterwave
+      const verifyRes = await fetch(`https://api.flutterwave.com/v3/transactions/${paystackRef}/verify`, {
+        headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}` }
       });
       const verifyData = await verifyRes.json() as any;
 
-      if (!verifyRes.ok || verifyData.data?.status !== 'success') {
+      if (!verifyRes.ok || verifyData.data?.status !== 'successful') {
         return reply.status(402).send({ error: 'Payment not confirmed' });
       }
 
