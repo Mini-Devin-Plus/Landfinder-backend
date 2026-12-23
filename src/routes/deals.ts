@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { prisma } from '../db/client';
 import { requireAuth } from '../middleware/auth';
 import { checkAndUpgradeGold } from '../services/GoldTierService';
+import { notify } from '../services/NotificationService';
 
 const VALID_TRANSITIONS: Record<string, string[]> = {
   INITIATED:        ['PENDING_PAYMENT', 'CANCELLED'],
@@ -26,14 +27,16 @@ export async function dealRoutes(server: FastifyInstance) {
       if (!deal) return reply.status(404).send({ error: 'Deal not found' });
       if (deal.buyer_id !== user.id) return reply.status(403).send({ error: 'Only the buyer can fund this deal' });
 
+      const txRef = `deal_${dealId}_${Date.now()}`;
+
       const fwRes = await fetch('https://api.flutterwave.com/v3/payments', {
         method: 'POST',
         headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tx_ref: `deal_${dealId}_${Date.now()}`,
+          tx_ref: txRef,
           amount,
           currency: 'NGN',
-          redirect_url: `${process.env.APP_URL || 'https://landfinder-web.pages.dev'}/payment-callback`,
+          redirect_url: `https://api.landfinder.ng/deals/payment-redirect?dealId=${dealId}`,
           customer: { email: user.email || `${user.phone}@landfinder.ng`, phone_number: user.phone, name: user.name },
           meta: { dealId },
           customizations: { title: 'Landfinder Deal Funding', description: `Fund Protection for ${deal.deal_type} deal` }
@@ -43,10 +46,75 @@ export async function dealRoutes(server: FastifyInstance) {
       if (!fwRes.ok) return reply.status(502).send({ error: 'Payment initialization failed' });
       const fwData = await fwRes.json() as any;
 
-      // Move deal to PENDING_PAYMENT
-      await prisma.deals.update({ where: { id: dealId }, data: { status: 'PENDING_PAYMENT', updated_at: new Date() } });
+      // Store txRef on deal and move to PENDING_PAYMENT
+      await prisma.deals.update({
+        where: { id: dealId },
+        data: { status: 'PENDING_PAYMENT', tx_ref: txRef, updated_at: new Date() }
+      });
 
-      return { paymentLink: fwData.data.link, txRef: fwData.data.tx_ref };
+      return { paymentLink: fwData.data.link, txRef };
+    }
+  );
+
+  // GET /deals/payment-redirect — Flutterwave redirects here after payment
+  // Verifies with FLW, marks deal FUNDED, then redirects to deep link
+  server.get<{ Querystring: { dealId?: string; tx_ref?: string; transaction_id?: string; status?: string } }>(
+    '/payment-redirect',
+    async (request, reply) => {
+      const { dealId, tx_ref, transaction_id, status } = request.query;
+
+      if (!dealId || !tx_ref) {
+        return reply.redirect('landfinder://deal-status?error=missing_params');
+      }
+
+      if (status !== 'successful') {
+        return reply.redirect(`landfinder://deal-status?dealId=${dealId}&payment=failed`);
+      }
+
+      try {
+        // Verify with Flutterwave
+        const verifyRes = await fetch(`https://api.flutterwave.com/v3/transactions/${transaction_id}/verify`, {
+          headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}` }
+        });
+        const verifyData = await verifyRes.json() as any;
+
+        if (verifyData.status !== 'success' || verifyData.data?.status !== 'successful') {
+          return reply.redirect(`landfinder://deal-status?dealId=${dealId}&payment=failed`);
+        }
+
+        const deal = await prisma.deals.findUnique({ where: { id: dealId } });
+        if (!deal || deal.tx_ref !== tx_ref) {
+          return reply.redirect(`landfinder://deal-status?dealId=${dealId}&payment=failed`);
+        }
+
+        if (deal.status === 'PENDING_PAYMENT') {
+          await prisma.deals.update({
+            where: { id: dealId },
+            data: { status: 'FUNDED', updated_at: new Date() }
+          });
+          const notifData = { dealId, status: 'FUNDED' };
+          if (deal.buyer_id) notify({ userId: deal.buyer_id, title: 'Payment Confirmed', body: 'Your funds are now secured. Seller has been notified.', type: 'deal_update', data: notifData }).catch(() => {});
+          if (deal.seller_id) notify({ userId: deal.seller_id, title: 'Deal Funded', body: 'Buyer has funded the deal. Please confirm receipt within 25 business days.', type: 'deal_update', data: notifData }).catch(() => {});
+        }
+
+        return reply.redirect(`landfinder://deal-status?dealId=${dealId}&payment=success`);
+      } catch {
+        return reply.redirect(`landfinder://deal-status?dealId=${dealId}&payment=failed`);
+      }
+    }
+  );
+
+  // GET /deals/verify-payment?dealId= — app polls this after returning from browser
+  server.get<{ Querystring: { dealId: string } }>(
+    '/verify-payment',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const user = (request as any).user;
+      const { dealId } = request.query;
+      const deal = await prisma.deals.findUnique({ where: { id: dealId } });
+      if (!deal) return reply.status(404).send({ error: 'Deal not found' });
+      if (deal.buyer_id !== user.id && deal.seller_id !== user.id) return reply.status(403).send({ error: 'Access denied' });
+      return { status: deal.status };
     }
   );
 
@@ -146,12 +214,31 @@ export async function dealRoutes(server: FastifyInstance) {
         data: { status: newStatus, updated_at: new Date() }
       });
 
-      // Gold tier check — runs async after COMPLETED transition, does not block response
+      // Notify both parties of status change
+      const statusLabels: Record<string, string> = {
+        PENDING_PAYMENT: 'Payment required',
+        FUNDED: 'Deal funded — confirm receipt',
+        CONFIRMED: 'Seller confirmed — complete the deal',
+        COMPLETED: 'Deal completed successfully',
+        CANCELLED: 'Deal has been cancelled',
+      };
+      const notifBody = statusLabels[newStatus] || `Deal moved to ${newStatus}`;
+      const notifData = { dealId: deal.id, status: newStatus };
+      const notifyPromises = [
+        deal.buyer_id ? notify({ userId: deal.buyer_id, title: 'Deal Update', body: notifBody, type: 'deal_update', data: notifData }) : Promise.resolve(),
+        deal.seller_id ? notify({ userId: deal.seller_id, title: 'Deal Update', body: notifBody, type: 'deal_update', data: notifData }) : Promise.resolve(),
+      ];
+
+      // Gold tier check on COMPLETED
       if (newStatus === 'COMPLETED' && deal.seller_id) {
-        checkAndUpgradeGold(deal.seller_id).catch((err) => {
-          server.log.error(`GoldTierService error for seller ${deal.seller_id}: ${err.message}`);
-        });
+        notifyPromises.push(
+          checkAndUpgradeGold(deal.seller_id).catch((err) => {
+            server.log.error(`GoldTierService error for seller ${deal.seller_id}: ${err.message}`);
+          }).then(() => {})
+        );
       }
+
+      Promise.all(notifyPromises).catch(() => {});
 
       return { success: true, deal: updated };
     }
