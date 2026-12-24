@@ -209,6 +209,20 @@ export async function dealRoutes(server: FastifyInstance) {
         });
       }
 
+      // Gate FUNDED → CONFIRMED: seller must have uploaded docs + buyer must have submitted checklist
+      if (currentStatus === 'FUNDED' && newStatus === 'CONFIRMED') {
+        const [docCount, checklist] = await Promise.all([
+          prisma.deal_documents.count({ where: { deal_id: deal.id } }),
+          prisma.deal_checklist.findFirst({ where: { deal_id: deal.id, buyer_id: deal.buyer_id! } })
+        ]);
+        if (docCount === 0) {
+          return reply.status(400).send({ error: 'documents_required', message: 'Seller must upload at least one document before confirming.' });
+        }
+        if (!checklist || !checklist.documents_reviewed || !checklist.terms_agreed) {
+          return reply.status(400).send({ error: 'checklist_required', message: 'Buyer must complete the deal checklist before seller can confirm.' });
+        }
+      }
+
       const updated = await prisma.deals.update({
         where: { id: request.params.id },
         data: { status: newStatus, updated_at: new Date() }
@@ -243,4 +257,58 @@ export async function dealRoutes(server: FastifyInstance) {
       return { success: true, deal: updated };
     }
   );
+
+  // GET /deals/:id/documents
+  server.get<{ Params: { id: string } }>('/:id/documents', { preHandler: requireAuth }, async (request, reply) => {
+    const user = (request as any).user;
+    const deal = await prisma.deals.findUnique({ where: { id: request.params.id } });
+    if (!deal) return reply.status(404).send({ error: 'Deal not found' });
+    if (deal.buyer_id !== user.id && deal.seller_id !== user.id) return reply.status(403).send({ error: 'Access denied' });
+    const docs = await prisma.deal_documents.findMany({
+      where: { deal_id: request.params.id },
+      orderBy: { created_at: 'asc' },
+      include: { users: { select: { name: true } } }
+    });
+    const checklist = deal.buyer_id ? await prisma.deal_checklist.findFirst({
+      where: { deal_id: request.params.id, buyer_id: deal.buyer_id }
+    }) : null;
+    return { documents: docs, checklist };
+  });
+
+  // POST /deals/:id/documents — seller uploads a document URL
+  interface AddDocBody { fileUrl: string; documentType: string; label?: string; }
+  server.post<{ Params: { id: string }; Body: AddDocBody }>('/:id/documents', { preHandler: requireAuth }, async (request, reply) => {
+    const user = (request as any).user;
+    const { fileUrl, documentType, label } = request.body;
+    if (!fileUrl || !documentType) return reply.status(400).send({ error: 'fileUrl and documentType are required' });
+    const deal = await prisma.deals.findUnique({ where: { id: request.params.id } });
+    if (!deal) return reply.status(404).send({ error: 'Deal not found' });
+    if (deal.seller_id !== user.id) return reply.status(403).send({ error: 'Only the seller can upload documents' });
+    if (deal.status !== 'FUNDED') return reply.status(400).send({ error: 'Documents can only be uploaded when deal is FUNDED' });
+    const doc = await prisma.deal_documents.create({
+      data: { deal_id: deal.id, uploaded_by: user.id, document_type: documentType, file_url: fileUrl, label: label || documentType }
+    });
+    if (deal.buyer_id) notify({ userId: deal.buyer_id, title: 'Document Uploaded', body: 'The seller has uploaded a document. Please review and complete your checklist.', type: 'deal_update', data: { dealId: deal.id } }).catch(() => {});
+    return { success: true, document: doc };
+  });
+
+  // POST /deals/:id/checklist — buyer submits checklist
+  interface ChecklistBody { documentsReviewed: boolean; inspectionDone: boolean; termsAgreed: boolean; }
+  server.post<{ Params: { id: string }; Body: ChecklistBody }>('/:id/checklist', { preHandler: requireAuth }, async (request, reply) => {
+    const user = (request as any).user;
+    const { documentsReviewed, inspectionDone, termsAgreed } = request.body;
+    const deal = await prisma.deals.findUnique({ where: { id: request.params.id } });
+    if (!deal) return reply.status(404).send({ error: 'Deal not found' });
+    if (deal.buyer_id !== user.id) return reply.status(403).send({ error: 'Only the buyer can submit the checklist' });
+    if (deal.status !== 'FUNDED') return reply.status(400).send({ error: 'Checklist can only be submitted when deal is FUNDED' });
+    const checklist = await prisma.deal_checklist.upsert({
+      where: { deal_id_buyer_id: { deal_id: deal.id, buyer_id: user.id } },
+      create: { deal_id: deal.id, buyer_id: user.id, documents_reviewed: documentsReviewed, inspection_done: inspectionDone, terms_agreed: termsAgreed },
+      update: { documents_reviewed: documentsReviewed, inspection_done: inspectionDone, terms_agreed: termsAgreed, submitted_at: new Date() }
+    });
+    if (documentsReviewed && termsAgreed && deal.seller_id) {
+      notify({ userId: deal.seller_id, title: 'Buyer Ready', body: 'The buyer has completed their checklist. You can now confirm the deal.', type: 'deal_update', data: { dealId: deal.id } }).catch(() => {});
+    }
+    return { success: true, checklist };
+  });
 }

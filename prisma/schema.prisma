@@ -8,8 +8,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model subscriptions {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id    String    @db.Uuid
@@ -26,29 +24,56 @@ model subscriptions {
   @@index([status], map: "idx_subscriptions_status")
 }
 
+model deal_documents {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deal_id       String    @db.Uuid
+  uploaded_by   String    @db.Uuid
+  document_type String    @db.VarChar(50)
+  file_url      String
+  label         String?   @db.VarChar(255)
+  created_at    DateTime? @default(now()) @db.Timestamp(6)
+  deals         deals     @relation(fields: [deal_id], references: [id], onDelete: Cascade)
+  users         users     @relation(fields: [uploaded_by], references: [id], onDelete: Cascade)
 
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+  @@index([deal_id], map: "idx_deal_documents_deal")
+}
+
+model deal_checklist {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deal_id            String    @db.Uuid
+  buyer_id           String    @db.Uuid
+  documents_reviewed Boolean?  @default(false)
+  inspection_done    Boolean?  @default(false)
+  terms_agreed       Boolean?  @default(false)
+  submitted_at       DateTime? @default(now()) @db.Timestamp(6)
+  deals              deals     @relation(fields: [deal_id], references: [id], onDelete: Cascade)
+  users              users     @relation(fields: [buyer_id], references: [id], onDelete: Cascade)
+
+  @@unique([deal_id, buyer_id])
+}
+
+/// This model contains row level security and requires additional setup for migrations.
 model deals {
-  id                           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  property_id                  String?      @db.Uuid
-  buyer_id                     String?      @db.Uuid
-  seller_id                    String?      @db.Uuid
-  deal_type                    String       @db.VarChar(20)
-  status                       String?      @default("INITIATED") @db.VarChar(30)
-  amount                       Decimal      @db.Decimal(15, 2)
-  tx_ref                       String?      @db.VarChar(100)
-  created_at                   DateTime?    @default(now()) @db.Timestamp(6)
-  updated_at                   DateTime?    @default(now()) @db.Timestamp(6)
+  id                           String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  property_id                  String?          @db.Uuid
+  buyer_id                     String?          @db.Uuid
+  seller_id                    String?          @db.Uuid
+  deal_type                    String           @db.VarChar(20)
+  status                       String?          @default("INITIATED") @db.VarChar(30)
+  amount                       Decimal          @db.Decimal(15, 2)
+  tx_ref                       String?          @db.VarChar(100)
+  created_at                   DateTime?        @default(now()) @db.Timestamp(6)
+  updated_at                   DateTime?        @default(now()) @db.Timestamp(6)
+  deal_documents               deal_documents[]
+  deal_checklist               deal_checklist[]
   chat_rooms                   chat_rooms[]
-  users_deals_buyer_idTousers  users?       @relation("deals_buyer_idTousers", fields: [buyer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  properties                   properties?  @relation(fields: [property_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  users_deals_seller_idTousers users?       @relation("deals_seller_idTousers", fields: [seller_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_deals_buyer_idTousers  users?           @relation("deals_buyer_idTousers", fields: [buyer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  properties                   properties?      @relation(fields: [property_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_deals_seller_idTousers users?           @relation("deals_seller_idTousers", fields: [seller_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([buyer_id], map: "idx_deals_buyer_id")
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model otp_sessions {
   id           String    @id @db.VarChar(100)
   phone_number String    @db.VarChar(20)
@@ -61,8 +86,6 @@ model otp_sessions {
   @@index([phone_number], map: "idx_otp_sessions_phone")
 }
 
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model properties {
   id                     String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   title                  String             @db.VarChar(255)
@@ -92,8 +115,6 @@ model properties {
   @@index([type], map: "idx_properties_type")
 }
 
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model reviews {
   id                               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   agent_id                         String?   @db.Uuid
@@ -126,7 +147,6 @@ model kyc_sessions {
   @@index([status], map: "idx_kyc_sessions_status")
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model user_sessions {
   id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   session_token String    @unique @db.VarChar(100)
@@ -139,8 +159,6 @@ model user_sessions {
   @@index([session_token], map: "idx_user_sessions_token")
 }
 
-/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model users {
   id                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name                               String              @db.VarChar(255)
@@ -159,6 +177,8 @@ model users {
   chat_rooms                         chat_rooms[]
   deals_deals_buyer_idTousers        deals[]             @relation("deals_buyer_idTousers")
   deals_deals_seller_idTousers       deals[]             @relation("deals_seller_idTousers")
+  deal_documents                     deal_documents[]
+  deal_checklist                     deal_checklist[]
   kyc_sessions                       kyc_sessions[]
   messages                           messages[]
   notifications                      notifications[]
@@ -171,7 +191,6 @@ model users {
   user_sessions                      user_sessions[]
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model chat_participants {
   id         String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   room_id    String     @db.Uuid
@@ -185,7 +204,6 @@ model chat_participants {
   @@index([user_id], map: "idx_chat_participants_user")
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model chat_rooms {
   id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   type              String              @default("direct") @db.VarChar(10)
@@ -202,7 +220,6 @@ model chat_rooms {
   messages          messages[]
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model messages {
   id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   room_id      String     @db.Uuid
@@ -217,7 +234,6 @@ model messages {
   @@index([room_id], map: "idx_messages_room")
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model notifications {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id    String    @db.Uuid
@@ -232,7 +248,6 @@ model notifications {
   @@index([user_id, created_at(sort: Desc)], map: "idx_notifications_user")
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model push_tokens {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id    String    @db.Uuid
@@ -245,7 +260,6 @@ model push_tokens {
   @@index([user_id], map: "idx_push_tokens_user")
 }
 
-/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model saved_properties {
   id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id     String     @db.Uuid
