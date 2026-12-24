@@ -3,6 +3,7 @@ import { prisma } from '../db/client';
 import { requireAuth } from '../middleware/auth';
 import { checkAndUpgradeGold } from '../services/GoldTierService';
 import { notify } from '../services/NotificationService';
+import { calculateFundProtectionFees, calculateStandardFees } from '../services/CommissionService';
 
 const VALID_TRANSITIONS: Record<string, string[]> = {
   INITIATED:        ['PENDING_PAYMENT', 'CANCELLED'],
@@ -15,44 +16,66 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
 export async function dealRoutes(server: FastifyInstance) {
 
   // POST /deals/initiate-payment — create Flutterwave payment link for deal funding
-  interface InitiatePaymentBody { dealId: string; amount: number; }
+  interface InitiatePaymentBody { dealId: string; }
   server.post<{ Body: InitiatePaymentBody }>(
     '/initiate-payment',
     { preHandler: requireAuth },
     async (request, reply) => {
       const user = (request as any).user;
-      const { dealId, amount } = request.body;
+      const { dealId } = request.body;
 
       const deal = await prisma.deals.findUnique({ where: { id: dealId } });
       if (!deal) return reply.status(404).send({ error: 'Deal not found' });
       if (deal.buyer_id !== user.id) return reply.status(403).send({ error: 'Only the buyer can fund this deal' });
 
       const txRef = `deal_${dealId}_${Date.now()}`;
+      const propertyAmount = parseFloat(deal.amount.toString());
+      const isEscrow = deal.deal_type === 'escrow';
+
+      // Calculate fees
+      const fees = isEscrow
+        ? calculateFundProtectionFees(propertyAmount)
+        : calculateStandardFees(propertyAmount);
+
+      const chargeAmount = isEscrow ? fees.totalBuyerPays : fees.totalBuyerPays;
+
+      // Get seller subaccount for split
+      const sellerBank = deal.seller_id
+        ? await prisma.seller_bank_accounts.findUnique({ where: { user_id: deal.seller_id } })
+        : null;
+
+      // Build split config — Landfinder keeps upfront fee, seller gets remainder on completion
+      const subaccounts = sellerBank?.flw_subaccount_id && isEscrow ? [{
+        id: sellerBank.flw_subaccount_id,
+        transaction_split_ratio: 1,
+        transaction_charge_type: 'flat',
+        transaction_charge: 0, // seller gets nothing upfront — paid out on COMPLETED
+      }] : undefined;
 
       const fwRes = await fetch('https://api.flutterwave.com/v3/payments', {
         method: 'POST',
         headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tx_ref: txRef,
-          amount,
+          amount: chargeAmount,
           currency: 'NGN',
           redirect_url: `https://api.landfinder.ng/deals/payment-redirect?dealId=${dealId}`,
           customer: { email: user.email || `${user.phone}@landfinder.ng`, phone_number: user.phone, name: user.name },
-          meta: { dealId },
-          customizations: { title: 'Landfinder Deal Funding', description: `Fund Protection for ${deal.deal_type} deal` }
+          meta: { dealId, fees: JSON.stringify(fees) },
+          customizations: { title: 'Landfinder Deal Funding', description: `Fund Protection for ${deal.deal_type} deal` },
+          ...(subaccounts && { subaccounts }),
         })
       });
 
       if (!fwRes.ok) return reply.status(502).send({ error: 'Payment initialization failed' });
       const fwData = await fwRes.json() as any;
 
-      // Store txRef on deal and move to PENDING_PAYMENT
       await prisma.deals.update({
         where: { id: dealId },
         data: { status: 'PENDING_PAYMENT', tx_ref: txRef, updated_at: new Date() }
       });
 
-      return { paymentLink: fwData.data.link, txRef };
+      return { paymentLink: fwData.data.link, txRef, fees };
     }
   );
 
@@ -171,6 +194,15 @@ export async function dealRoutes(server: FastifyInstance) {
     const property = await prisma.properties.findUnique({ where: { id: propertyId } });
     if (!property) return reply.status(404).send({ error: 'Property not found' });
 
+    // Seller must have bank account registered before deal can be created
+    const sellerBank = await prisma.seller_bank_accounts.findUnique({ where: { user_id: sellerId } });
+    if (!sellerBank) {
+      return reply.status(400).send({
+        error: 'bank_account_required',
+        message: 'The seller has not registered a bank account yet. They must add their bank details before a deal can be created.'
+      });
+    }
+
     const deal = await prisma.deals.create({
       data: {
         property_id: propertyId,
@@ -245,6 +277,30 @@ export async function dealRoutes(server: FastifyInstance) {
 
       // Gold tier check on COMPLETED
       if (newStatus === 'COMPLETED' && deal.seller_id) {
+        // Trigger seller payout via Flutterwave transfer
+        const sellerBank = await prisma.seller_bank_accounts.findUnique({ where: { user_id: deal.seller_id } });
+        if (sellerBank) {
+          const propertyAmount = parseFloat(deal.amount.toString());
+          const isEscrow = deal.deal_type === 'escrow';
+          const fees = isEscrow
+            ? calculateFundProtectionFees(propertyAmount)
+            : calculateStandardFees(propertyAmount);
+
+          fetch('https://api.flutterwave.com/v3/transfers', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              account_bank: sellerBank.bank_code,
+              account_number: sellerBank.account_number,
+              amount: fees.sellerReceives,
+              currency: 'NGN',
+              narration: `Landfinder deal payout - ${deal.id}`,
+              reference: `payout_${deal.id}_${Date.now()}`,
+              meta: [{ FirstName: sellerBank.account_name, Mobile: '', RecipientAddress: '', Sender: 'Landfinder', SenderCountry: 'NG', TransferType: 'PropertyDeal' }]
+            })
+          }).catch(err => server.log.error(`Payout failed for deal ${deal.id}: ${err.message}`));
+        }
+
         notifyPromises.push(
           checkAndUpgradeGold(deal.seller_id).catch((err) => {
             server.log.error(`GoldTierService error for seller ${deal.seller_id}: ${err.message}`);

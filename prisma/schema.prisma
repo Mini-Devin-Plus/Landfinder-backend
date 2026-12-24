@@ -8,6 +8,22 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model seller_bank_accounts {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id           String    @unique @db.Uuid
+  bank_code         String    @db.VarChar(10)
+  bank_name         String    @db.VarChar(100)
+  account_number    String    @db.VarChar(20)
+  account_name      String    @db.VarChar(255)
+  flw_subaccount_id String?   @db.VarChar(100)
+  is_verified       Boolean?  @default(false)
+  created_at        DateTime? @default(now()) @db.Timestamp(6)
+  updated_at        DateTime? @default(now()) @db.Timestamp(6)
+  users             users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id], map: "idx_seller_bank_accounts_user")
+}
+
 model subscriptions {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   user_id    String    @db.Uuid
@@ -52,7 +68,6 @@ model deal_checklist {
   @@unique([deal_id, buyer_id])
 }
 
-/// This model contains row level security and requires additional setup for migrations.
 model deals {
   id                           String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   property_id                  String?          @db.Uuid
@@ -160,23 +175,23 @@ model user_sessions {
 }
 
 model users {
-  id                                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name                               String              @db.VarChar(255)
-  email                              String?             @unique @db.VarChar(255)
-  phone                              String              @unique @db.VarChar(20)
-  role                               String              @db.VarChar(20)
-  phone_verified                     Boolean?            @default(false)
-  verification_status                String?             @default("Pending") @db.VarChar(10)
-  is_suspended                       Boolean?            @default(false)
-  created_at                         DateTime?           @default(now()) @db.Timestamp(6)
-  updated_at                         DateTime?           @default(now()) @db.Timestamp(6)
-  kyc_consent_at                     DateTime?           @db.Timestamp(6)
-  verification_tier                  String?             @default("None") @db.VarChar(10)
-  verified_at                        DateTime?           @db.Timestamp(6)
+  id                                 String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                               String                @db.VarChar(255)
+  email                              String?               @unique @db.VarChar(255)
+  phone                              String                @unique @db.VarChar(20)
+  role                               String                @db.VarChar(20)
+  phone_verified                     Boolean?              @default(false)
+  verification_status                String?               @default("Pending") @db.VarChar(10)
+  is_suspended                       Boolean?              @default(false)
+  created_at                         DateTime?             @default(now()) @db.Timestamp(6)
+  updated_at                         DateTime?             @default(now()) @db.Timestamp(6)
+  kyc_consent_at                     DateTime?             @db.Timestamp(6)
+  verification_tier                  String?               @default("None") @db.VarChar(10)
+  verified_at                        DateTime?             @db.Timestamp(6)
   chat_participants                  chat_participants[]
   chat_rooms                         chat_rooms[]
-  deals_deals_buyer_idTousers        deals[]             @relation("deals_buyer_idTousers")
-  deals_deals_seller_idTousers       deals[]             @relation("deals_seller_idTousers")
+  deals_deals_buyer_idTousers        deals[]               @relation("deals_buyer_idTousers")
+  deals_deals_seller_idTousers       deals[]               @relation("deals_seller_idTousers")
   deal_documents                     deal_documents[]
   deal_checklist                     deal_checklist[]
   kyc_sessions                       kyc_sessions[]
@@ -184,9 +199,10 @@ model users {
   notifications                      notifications[]
   properties                         properties[]
   push_tokens                        push_tokens[]
-  reviews_reviews_agent_idTousers    reviews[]           @relation("reviews_agent_idTousers")
-  reviews_reviews_reviewer_idTousers reviews[]           @relation("reviews_reviewer_idTousers")
+  reviews_reviews_agent_idTousers    reviews[]             @relation("reviews_agent_idTousers")
+  reviews_reviews_reviewer_idTousers reviews[]             @relation("reviews_reviewer_idTousers")
   saved_properties                   saved_properties[]
+  seller_bank_accounts               seller_bank_accounts?
   subscriptions                      subscriptions[]
   user_sessions                      user_sessions[]
 }
