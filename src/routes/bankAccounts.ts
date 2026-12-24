@@ -10,6 +10,15 @@ const flwHeaders = () => ({
 
 export async function bankAccountRoutes(server: FastifyInstance) {
 
+  // GET /bank-accounts/check/:userId — check if a specific user has a bank account (for buyer pre-check)
+  server.get<{ Params: { userId: string } }>('/check/:userId', { preHandler: requireAuth }, async (request) => {
+    const account = await prisma.seller_bank_accounts.findUnique({
+      where: { user_id: request.params.userId },
+      select: { is_verified: true, bank_name: true }
+    });
+    return { hasAccount: !!account, bankName: account?.bank_name || null };
+  });
+
   // GET /bank-accounts/me — get current user's saved bank account
   server.get('/me', { preHandler: requireAuth }, async (request) => {
     const user = (request as any).user;
