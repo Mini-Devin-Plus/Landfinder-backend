@@ -5,8 +5,8 @@ import { requireAuth } from '../middleware/auth';
 export async function propertyRoutes(server: FastifyInstance) {
 
   // GET /properties
-  server.get<{ Querystring: { search?: string; type?: string; minPrice?: string; maxPrice?: string; verified?: string; agentId?: string } }>('/', async (request) => {
-    const { search, type, minPrice, maxPrice, verified, agentId } = request.query;
+  server.get<{ Querystring: { search?: string; type?: string; minPrice?: string; maxPrice?: string; verified?: string; agentId?: string; minBedrooms?: string } }>('/', async (request) => {
+    const { search, type, minPrice, maxPrice, verified, agentId, minBedrooms } = request.query;
 
     const where: any = {};
     if (agentId) where.agent_id = agentId;
@@ -17,6 +17,7 @@ export async function propertyRoutes(server: FastifyInstance) {
       if (minPrice) where.price.gte = parseFloat(minPrice);
       if (maxPrice) where.price.lte = parseFloat(maxPrice);
     }
+    if (minBedrooms) where.bedrooms = { gte: parseInt(minBedrooms) };
     if (search) {
       where.OR = [
         { title: { contains: search, mode: 'insensitive' } },
