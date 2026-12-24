@@ -22,4 +22,14 @@ export async function userRoutes(server: FastifyInstance) {
     });
     return { id: updated.id, name: updated.name, email: updated.email, role: updated.role };
   });
+
+  // GET /users/:id — public agent profile
+  server.get<{ Params: { id: string } }>('/:id', async (request, reply) => {
+    const user = await prisma.users.findUnique({
+      where: { id: request.params.id },
+      select: { id: true, name: true, role: true, phone: true, verification_status: true, verification_tier: true, phone_verified: true, created_at: true }
+    });
+    if (!user) return reply.status(404).send({ error: 'User not found' });
+    return user;
+  });
 }

@@ -13,7 +13,10 @@ const PRICING = {
   AGENT_DIGITAL: 12500,
   AGENT_FULL: 100000,
   BUYER_DIGITAL: 25000,
-  BUYER_FULL: 120000
+  BUYER_FULL: 120000,
+  RENT_BASIC: 8000,
+  RENT_STANDARD: 20000,
+  RENT_PREMIUM: 35000,
 };
 
 export async function kycRoutes(server: FastifyInstance) {
@@ -21,6 +24,15 @@ export async function kycRoutes(server: FastifyInstance) {
   // POST /kyc/consent — log SLA 5.1(e) consent timestamp
   server.post('/consent', { preHandler: requireAuth }, async (request: FastifyRequest, reply: FastifyReply) => {
     const user = (request as any).user;
+
+    // Must have active subscription before KYC
+    const activeSub = await prisma.subscriptions.findFirst({
+      where: { user_id: user.id, status: 'ACTIVE', expires_at: { gt: new Date() } }
+    });
+    if (!activeSub) {
+      return reply.status(403).send({ error: 'subscription_required', message: 'An active subscription is required before identity verification.' });
+    }
+
     await prisma.users.update({
       where: { id: user.id },
       data: { kyc_consent_at: new Date(), updated_at: new Date() }
@@ -35,6 +47,14 @@ export async function kycRoutes(server: FastifyInstance) {
     { preHandler: requireAuth },
     async (request, reply) => {
       const user = (request as any).user;
+
+      // Must have active subscription before KYC
+      const activeSub = await prisma.subscriptions.findFirst({
+        where: { user_id: user.id, status: 'ACTIVE', expires_at: { gt: new Date() } }
+      });
+      if (!activeSub) {
+        return reply.status(403).send({ error: 'subscription_required', message: 'An active subscription is required before identity verification.' });
+      }
 
       if (!user.kyc_consent_at) {
         return reply.status(400).send({ error: 'Consent required before verification' });
@@ -445,6 +465,111 @@ export async function kycRoutes(server: FastifyInstance) {
       }
 
       return { status: 'success' };
+    }
+  );
+
+  // POST /kyc/rent-verification/initiate — tenant pays for independent property check
+  interface RentVerifyBody { propertyId: string; tier: 'basic' | 'standard' | 'premium'; }
+  server.post<{ Body: RentVerifyBody }>(
+    '/rent-verification/initiate',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const user = (request as any).user;
+      const { propertyId, tier } = request.body;
+      if (!propertyId || !tier) return reply.status(400).send({ error: 'propertyId and tier are required' });
+
+      const property = await prisma.properties.findUnique({ where: { id: propertyId } });
+      if (!property) return reply.status(404).send({ error: 'Property not found' });
+
+      const amountMap: Record<string, number> = {
+        basic: PRICING.RENT_BASIC,
+        standard: PRICING.RENT_STANDARD,
+        premium: PRICING.RENT_PREMIUM,
+      };
+      const amount = amountMap[tier];
+      const verificationType = `RENT_VERIFICATION_${tier.toUpperCase()}`;
+
+      const session = await prisma.kyc_sessions.create({
+        data: { user_id: user.id, property_id: propertyId, verification_type: verificationType, amount_paid: amount, status: 'PAYMENT_PENDING' }
+      });
+
+      const fwRes = await fetch('https://api.flutterwave.com/v3/payments', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tx_ref: session.id,
+          amount,
+          currency: 'NGN',
+          redirect_url: `${process.env.APP_URL || 'https://landfinder-web.pages.dev'}/payment-callback`,
+          customer: { email: user.email || `${user.phone}@landfinder.ng`, phone_number: user.phone, name: user.name || 'Landfinder User' },
+          meta: { sessionId: session.id, propertyId, tier },
+          customizations: { title: 'Landfinder Rent Verification', description: `${tier.charAt(0).toUpperCase() + tier.slice(1)} rent verification for ${property.title}` }
+        })
+      });
+
+      if (!fwRes.ok) return reply.status(502).send({ error: 'Payment initialization failed' });
+      const fwData = await fwRes.json() as any;
+      return { sessionId: session.id, amount, tier, paymentLink: fwData.data.link, txRef: session.id };
+    }
+  );
+
+  // POST /kyc/rent-verification/confirm-payment — verify Flutterwave, queue inspection
+  interface RentConfirmBody { sessionId: string; flwTransactionId: string; }
+  server.post<{ Body: RentConfirmBody }>(
+    '/rent-verification/confirm-payment',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const user = (request as any).user;
+      const { sessionId, flwTransactionId } = request.body;
+
+      const session = await prisma.kyc_sessions.findUnique({ where: { id: sessionId } });
+      if (!session || session.user_id !== user.id) return reply.status(404).send({ error: 'Session not found' });
+      if (session.status !== 'PAYMENT_PENDING') return reply.status(400).send({ error: 'Payment already processed' });
+
+      const verifyRes = await fetch(`https://api.flutterwave.com/v3/transactions/${flwTransactionId}/verify`, {
+        headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}` }
+      });
+      const verifyData = await verifyRes.json() as any;
+      if (!verifyRes.ok || verifyData.data?.status !== 'successful') {
+        return reply.status(402).send({ error: 'Payment not confirmed' });
+      }
+
+      const isBasic = session.verification_type === 'RENT_VERIFICATION_BASIC';
+      const newStatus = isBasic ? 'PENDING' : 'INSPECTION_SCHEDULED';
+      await prisma.kyc_sessions.update({ where: { id: sessionId }, data: { payment_ref: flwTransactionId, status: newStatus } });
+
+      const { notify } = await import('../services/NotificationService');
+      notify({
+        userId: user.id,
+        title: 'Rent Verification Paid',
+        body: isBasic ? 'Your basic rent verification is in progress. Report ready in 24 hours.' : 'Payment received. A Landfinder inspector will contact you within 2 business days.',
+        type: 'deal_update',
+        data: { sessionId, propertyId: session.property_id || '' }
+      }).catch(() => {});
+
+      return {
+        success: true,
+        status: newStatus,
+        message: isBasic
+          ? 'Digital title search in progress. Report will be ready within 24 hours.'
+          : 'Payment confirmed. A Landfinder inspector will contact you within 2 business days.',
+      };
+    }
+  );
+
+  // GET /kyc/rent-verification/status/:propertyId — tenant checks their verification status
+  server.get<{ Params: { propertyId: string } }>(
+    '/rent-verification/status/:propertyId',
+    { preHandler: requireAuth },
+    async (request) => {
+      const user = (request as any).user;
+      const sessions = await prisma.kyc_sessions.findMany({
+        where: { user_id: user.id, property_id: request.params.propertyId, verification_type: { startsWith: 'RENT_VERIFICATION' } },
+        orderBy: { created_at: 'desc' },
+        take: 5,
+        select: { id: true, verification_type: true, status: true, amount_paid: true, inspection_notes: true, created_at: true, completed_at: true }
+      });
+      return { sessions };
     }
   );
 }

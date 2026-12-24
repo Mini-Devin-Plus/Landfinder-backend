@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { Server as SocketServer } from 'socket.io';
 import { prisma } from '../db/client';
 import { requireAuth } from '../middleware/auth';
+import { notify } from '../services/NotificationService';
 
 export async function chatRoutes(server: FastifyInstance) {
 
@@ -222,6 +223,20 @@ export function setupSocketIO(httpServer: any) {
           where: { id: roomId },
           data: { updated_at: new Date() }
         });
+
+        // Notify other participants (async, non-blocking)
+        prisma.chat_participants.findMany({
+          where: { room_id: roomId, user_id: { not: user.id } },
+          select: { user_id: true }
+        }).then(others => {
+          others.forEach(p => notify({
+            userId: p.user_id,
+            title: `New message from ${user.name}`,
+            body: body.trim().slice(0, 80),
+            type: 'new_message',
+            data: { roomId }
+          }).catch(() => {}));
+        }).catch(() => {});
 
         // Broadcast to all room participants
         io.to(roomId).emit('new_message', {
