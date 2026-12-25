@@ -81,6 +81,7 @@ model deals {
   updated_at                   DateTime?        @default(now()) @db.Timestamp(6)
   deal_documents               deal_documents[]
   deal_checklist               deal_checklist[]
+  deal_disputes                deal_disputes[]
   chat_rooms                   chat_rooms[]
   users_deals_buyer_idTousers  users?           @relation("deals_buyer_idTousers", fields: [buyer_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   properties                   properties?      @relation(fields: [property_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
@@ -188,10 +189,15 @@ model users {
   kyc_consent_at                     DateTime?             @db.Timestamp(6)
   verification_tier                  String?               @default("None") @db.VarChar(10)
   verified_at                        DateTime?             @db.Timestamp(6)
+  referral_code                      String?               @unique @db.VarChar(20)
+  referred_by                        String?               @db.Uuid
   chat_participants                  chat_participants[]
   chat_rooms                         chat_rooms[]
   deals_deals_buyer_idTousers        deals[]               @relation("deals_buyer_idTousers")
   deals_deals_seller_idTousers       deals[]               @relation("deals_seller_idTousers")
+  deal_disputes_raiser               deal_disputes[]       @relation("disputes_raised_by")
+  referrals_made                     users[]               @relation("user_referrals")
+  referrer                           users?                @relation("user_referrals", fields: [referred_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
   deal_documents                     deal_documents[]
   deal_checklist                     deal_checklist[]
   kyc_sessions                       kyc_sessions[]
@@ -274,6 +280,23 @@ model push_tokens {
 
   @@unique([user_id, token])
   @@index([user_id], map: "idx_push_tokens_user")
+}
+
+model deal_disputes {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deal_id     String    @db.Uuid
+  raised_by   String    @db.Uuid
+  reason      String
+  status      String    @default("OPEN") @db.VarChar(20)
+  resolution  String?
+  resolved_by String?   @db.VarChar(100)
+  created_at  DateTime? @default(now()) @db.Timestamp(6)
+  resolved_at DateTime? @db.Timestamp(6)
+  deals       deals     @relation(fields: [deal_id], references: [id], onDelete: Cascade)
+  users       users     @relation("disputes_raised_by", fields: [raised_by], references: [id], onDelete: Cascade)
+
+  @@index([deal_id], map: "idx_deal_disputes_deal")
+  @@index([status], map: "idx_deal_disputes_status")
 }
 
 model saved_properties {

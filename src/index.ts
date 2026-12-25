@@ -16,6 +16,8 @@ import { uploadRoutes } from './routes/upload';
 import { subscriptionRoutes } from './routes/subscriptions';
 import { bankAccountRoutes } from './routes/bankAccounts';
 import { agentDashboardRoutes } from './routes/agentDashboard';
+import { disputeRoutes } from './routes/disputes';
+import { referralRoutes } from './routes/referrals';
 import { prisma } from './db/client';
 
 const server = Fastify({ logger: true });
@@ -52,6 +54,8 @@ server.register(uploadRoutes, { prefix: '/upload' });
 server.register(subscriptionRoutes, { prefix: '/subscriptions' });
 server.register(bankAccountRoutes, { prefix: '/bank-accounts' });
 server.register(agentDashboardRoutes, { prefix: '/agent/dashboard' });
+server.register(disputeRoutes, { prefix: '/disputes' });
+server.register(referralRoutes, { prefix: '/referrals' });
 
 // Health check
 server.get('/health', async () => ({
