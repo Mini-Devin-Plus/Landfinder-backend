@@ -18,6 +18,7 @@ import { bankAccountRoutes } from './routes/bankAccounts';
 import { agentDashboardRoutes } from './routes/agentDashboard';
 import { disputeRoutes } from './routes/disputes';
 import { referralRoutes } from './routes/referrals';
+import { savedSearchRoutes, startSavedSearchCron } from './routes/savedSearches';
 import { prisma } from './db/client';
 
 const server = Fastify({ logger: true });
@@ -56,6 +57,7 @@ server.register(bankAccountRoutes, { prefix: '/bank-accounts' });
 server.register(agentDashboardRoutes, { prefix: '/agent/dashboard' });
 server.register(disputeRoutes, { prefix: '/disputes' });
 server.register(referralRoutes, { prefix: '/referrals' });
+server.register(savedSearchRoutes, { prefix: '/saved-searches' });
 
 // Health check
 server.get('/health', async () => ({
@@ -75,6 +77,8 @@ const start = async () => {
 
     await prisma.$queryRaw`SELECT 1`;
     console.log('Database connection warmed up');
+    startSavedSearchCron();
+    console.log('Saved search cron started');
   } catch (err) {
     server.log.error(err);
     process.exit(1);
