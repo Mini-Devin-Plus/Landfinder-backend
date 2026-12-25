@@ -6,6 +6,64 @@ import { notify } from '../services/NotificationService';
 
 export async function chatRoutes(server: FastifyInstance) {
 
+  // POST /chat/enquire — buyer sends an enquiry on a property (creates room + opening message + notifies agent)
+  server.post<{ Body: { propertyId: string; message: string } }>(
+    '/enquire',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const user = (request as any).user;
+      const { propertyId, message } = request.body;
+      if (!propertyId || !message?.trim()) return reply.status(400).send({ error: 'propertyId and message are required' });
+
+      const property = await prisma.properties.findUnique({
+        where: { id: propertyId },
+        select: { id: true, title: true, agent_id: true }
+      });
+      if (!property) return reply.status(404).send({ error: 'Property not found' });
+      if (!property.agent_id) return reply.status(400).send({ error: 'Property has no agent' });
+      if (property.agent_id === user.id) return reply.status(400).send({ error: 'Cannot enquire on your own listing' });
+
+      // Get or create direct room
+      const existing = await prisma.$queryRaw<any[]>`
+        SELECT cr.id FROM chat_rooms cr
+        JOIN chat_participants cp1 ON cp1.room_id = cr.id AND cp1.user_id = ${user.id}::uuid
+        JOIN chat_participants cp2 ON cp2.room_id = cr.id AND cp2.user_id = ${property.agent_id}::uuid
+        WHERE cr.type = 'direct' AND cr.property_id = ${propertyId}::uuid
+        LIMIT 1
+      `;
+
+      let roomId: string;
+      if (existing.length > 0) {
+        roomId = existing[0].id;
+      } else {
+        const room = await prisma.chat_rooms.create({
+          data: { type: 'direct', property_id: propertyId, created_by: user.id }
+        });
+        await prisma.chat_participants.createMany({
+          data: [{ room_id: room.id, user_id: user.id }, { room_id: room.id, user_id: property.agent_id }]
+        });
+        roomId = room.id;
+      }
+
+      // Send opening message
+      await prisma.messages.create({
+        data: { room_id: roomId, sender_id: user.id, body: message.trim() }
+      });
+      await prisma.chat_rooms.update({ where: { id: roomId }, data: { updated_at: new Date() } });
+
+      // Notify agent
+      notify({
+        userId: property.agent_id,
+        title: `Enquiry: ${property.title}`,
+        body: `${user.name}: ${message.trim().slice(0, 80)}`,
+        type: 'enquiry_received',
+        data: { roomId, propertyId }
+      }).catch(() => {});
+
+      return { success: true, roomId };
+    }
+  );
+
   // POST /chat/rooms — create or get existing direct chat room
   interface CreateRoomBody {
     recipientId: string;

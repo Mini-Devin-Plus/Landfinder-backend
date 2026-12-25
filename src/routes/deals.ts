@@ -214,7 +214,15 @@ export async function dealRoutes(server: FastifyInstance) {
       }
     });
 
-    return { success: true, deal };
+    // Auto-create deal chat room between buyer and seller
+    const room = await prisma.chat_rooms.create({
+      data: { type: 'direct', property_id: propertyId, deal_id: deal.id, created_by: user.id }
+    });
+    await prisma.chat_participants.createMany({
+      data: [{ room_id: room.id, user_id: user.id }, { room_id: room.id, user_id: sellerId }]
+    });
+
+    return { success: true, deal, chatRoomId: room.id };
   });
 
   // PATCH /deals/:id — update deal status
