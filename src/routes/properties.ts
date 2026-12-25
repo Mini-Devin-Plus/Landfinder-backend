@@ -89,6 +89,47 @@ export async function propertyRoutes(server: FastifyInstance) {
     return { success: true, property, isStarterListing };
   });
 
+  // PATCH /properties/:id — edit own listing
+  server.patch<{ Params: { id: string }; Body: Partial<CreatePropertyBody> & { images?: string[] } }>('/:id', { preHandler: requireAuth }, async (request, reply) => {
+    const user = (request as any).user;
+    const property = await prisma.properties.findUnique({ where: { id: request.params.id } });
+    if (!property) return reply.status(404).send({ error: 'Property not found' });
+    if (property.agent_id !== user.id) return reply.status(403).send({ error: 'Not your listing' });
+
+    const { title, price, type, location, size, bedrooms, bathrooms, description, images } = request.body;
+    const updated = await prisma.properties.update({
+      where: { id: request.params.id },
+      data: {
+        ...(title && { title }),
+        ...(price && { price: parseFloat(price) }),
+        ...(type && { type }),
+        ...(location && { location }),
+        ...(size !== undefined && { size }),
+        ...(bedrooms !== undefined && { bedrooms: parseInt(bedrooms) }),
+        ...(bathrooms !== undefined && { bathrooms: parseInt(bathrooms) }),
+        ...(description !== undefined && { description }),
+        ...(images !== undefined && { images }),
+      },
+    });
+    return { success: true, property: updated };
+  });
+
+  // DELETE /properties/:id — delete own listing
+  server.delete<{ Params: { id: string } }>('/:id', { preHandler: requireAuth }, async (request, reply) => {
+    const user = (request as any).user;
+    const property = await prisma.properties.findUnique({ where: { id: request.params.id } });
+    if (!property) return reply.status(404).send({ error: 'Property not found' });
+    if (property.agent_id !== user.id) return reply.status(403).send({ error: 'Not your listing' });
+
+    const activeDeals = await prisma.deals.count({
+      where: { property_id: request.params.id, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+    });
+    if (activeDeals > 0) return reply.status(409).send({ error: 'Cannot delete a listing with active deals' });
+
+    await prisma.properties.delete({ where: { id: request.params.id } });
+    return { success: true };
+  });
+
   // POST /properties/:id/save — save a property
   server.post<{ Params: { id: string } }>('/:id/save', { preHandler: requireAuth }, async (request, reply) => {
     const user = (request as any).user;
