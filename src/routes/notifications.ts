@@ -4,6 +4,11 @@ import { requireAuth } from '../middleware/auth';
 
 export async function notificationRoutes(server: FastifyInstance) {
 
+  // GET /notifications/vapid-public-key — public, used by web clients to subscribe
+  server.get('/vapid-public-key', async () => ({
+    publicKey: process.env.VAPID_PUBLIC_KEY || ''
+  }));
+
   // POST /notifications/register-token
   server.post<{ Body: { token: string; platform?: string } }>(
     '/register-token',

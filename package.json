@@ -20,11 +20,13 @@
     "@prisma/client": "^5.7.1",
     "dotenv": "^16.3.1",
     "fastify": "^4.25.2",
-    "socket.io": "^4.8.4"
+    "socket.io": "^4.8.4",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@flydotio/dockerfile": "^0.7.16",
     "@types/node": "^20.10.6",
+    "@types/web-push": "^3.6.4",
     "prisma": "^5.7.1",
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.3.3"
