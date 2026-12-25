@@ -11,7 +11,7 @@ interface NotifyPayload {
   userId: string;
   title: string;
   body: string;
-  type: 'deal_update' | 'new_message' | 'review_received' | 'deal_completed';
+  type: 'deal_update' | 'new_message' | 'review_received' | 'deal_completed' | 'enquiry_received';
   data?: Record<string, string>;
 }
 
